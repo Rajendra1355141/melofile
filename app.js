@@ -316,24 +316,56 @@ if ('mediaSession' in navigator) for (const [k, f] of Object.entries({ play: () 
 const AUDIO = /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|weba|webm|amr|3gp|mp4)$/i;
 const probe = f => new Promise(r => { const a = new Audio(), u = URL.createObjectURL(f), end = v => { clearTimeout(t); a.removeAttribute('src'); URL.revokeObjectURL(u); r(v); }; const t = setTimeout(() => end(0), 6000); a.preload = 'metadata'; a.onloadedmetadata = () => end(isFinite(a.duration) ? a.duration : 0); a.onerror = () => end(-1); a.src = u; });
 let importing = false;
-async function importFiles(files, toList) {
+// Names are compared without brackets, site names, track numbers and punctuation.
+const plain = t => String(t || '').toLowerCase().normalize('NFKC').replace(/\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|weba|webm)$/, '').replace(/[([{][^)\]}]*[)\]}]/g, ' ').replace(/\b[\w-]+\.(com|in|net|org|co|info|se|pk|cc)\b/g, ' ').replace(/^\s*\d{1,3}[\s.\-_]+(?=\D)/, '').replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+async function sameBytes(a, b) {
+  const [x, y] = (await Promise.all([a.arrayBuffer(), b.arrayBuffer()])).map(v => new Uint8Array(v));
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+}
+async function sameFile(copy) {          // the very same file, even if it was renamed
+  for (const s of songList()) if (s.size === copy.size) { const f = await get('files', s.id).catch(() => null); if (f && await sameBytes(f, copy)) return s; }
+}
+function sameSong(title, artist, file, dur) {   // the same song from another place: name matches and length is within 2 seconds
+  const t = plain(title), n = plain(file), a = plain(artist); if (!dur) return;
+  return songList().find(s => {
+    if (!s.dur || Math.abs(s.dur - dur) > 2) return false;
+    const st = plain(s.title), sa = plain(s.artist);
+    if (t && t === st) return !a || !sa || a.includes(sa) || sa.includes(a);
+    return !!n && n === plain(s.file);
+  });
+}
+function repeatedSheet(reps, toList) {
+  const chosen = new Set(), one = reps.length === 1;
+  sheet(() => `<h2>${one ? 'Repeated song' : count(reps.length, 'repeated song')}</h2><p class="mute">${one ? 'This song is' : 'These songs are'} already in Melofile, so ${one ? 'it was' : 'they were'} not added again. Tap ${one ? 'it' : 'any'} to add a second copy.</p><ul id="rl">${reps.map((x, i) => `<li class="row" data-rep="${i}" style="height:auto"><span class="tick">${ic('check')}</span>${cv(songs.get(x.same))}<span class="t"><b class="el">${esc(x.title)}</b><span class="mute el" style="display:block">${x.exact ? 'Same file as' : 'Same name and length as'} “${esc(songs.get(x.same)?.title)}”</span></span></li>`).join('')}</ul><div class="acts" style="position:sticky;bottom:0;padding:10px 20px 0;background:var(--up)"><button class="btn p" id="rk">OK, skip</button></div>`, {
+    after(el) {
+      const b = el.querySelector('#rk');
+      el.querySelector('#rl').onclick = e => { const r = e.target.closest('[data-rep]'); if (!r) return; const i = +r.dataset.rep; chosen.has(i) ? chosen.delete(i) : chosen.add(i); r.classList.toggle('sel', chosen.has(i)); b.textContent = chosen.size ? 'Add ' + count(chosen.size) + ' again' : 'OK, skip'; };
+      b.onclick = async () => { await pop(); if (chosen.size) importFiles([...chosen].map(i => reps[i].f), toList, true); };
+    }
+  });
+}
+async function importFiles(files, toList, again) {
   files = [...files].filter(f => /^audio\//.test(f.type) || AUDIO.test(f.name));
   if (!files.length) return toast('No audio files found');
   if (importing) return toast('Wait for the current import to finish');
   importing = true; navigator.storage?.persist?.().catch(() => {});
-  let added = [], dup = 0, bad = 0, fullUp = false;
+  let added = [], bad = 0, fullUp = false; const reps = [];
+  const repeat = (f, s, title, exact) => { reps.push({ f, same: s.id, title, exact }); added.push(s.id); };
   if (layers.at(-1)?.kind === 'sheet') await pop();
   const l = push('sheet', () => `<h2>Adding songs</h2><p class="mute" id="ip">Starting</p><div class="prog"><i id="ib"></i></div>`, { lock: true });
   for (let i = 0; i < files.length; i++) {
     const f = files[i], p = l.el.querySelector('#ip');
     if (p) { p.textContent = `${i + 1} of ${files.length} · ${f.name}`; l.el.querySelector('#ib').style.width = i / files.length * 100 + '%'; }
-    const same = songList().find(s => s.file === f.name && s.size === f.size);
-    if (same) { dup++; added.push(same.id); continue; }
+    const nice = f.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim() || 'Untitled';
+    const same = !again && songList().find(s => s.file === f.name && s.size === f.size);
+    if (same) { repeat(f, same, same.title, true); continue; }
     try {
       const copy = new Blob([await f.arrayBuffer()], { type: f.type || 'audio/mpeg' });
+      const twin = !again && await sameFile(copy); if (twin) { repeat(f, twin, nice, true); continue; }
       const dur = await probe(copy); if (dur < 0) { bad++; continue; }
       const t = await Tags.read(copy);
-      const s = { id: uid(), title: t.title || f.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim() || 'Untitled', artist: t.artist || '', album: t.album || '', genre: t.genre || '', year: t.year || '', track: +t.track || 0, dur, cover: t.cover ? await saveCover(t.cover) : '', file: f.name, size: f.size, added: Date.now(), n: i, plays: 0, fav: false };
+      const like = !again && sameSong(t.title || nice, t.artist, f.name, dur); if (like) { repeat(f, like, t.title || nice, false); continue; }
+      const s = { id: uid(), title: t.title || nice, artist: t.artist || '', album: t.album || '', genre: t.genre || '', year: t.year || '', track: +t.track || 0, dur, cover: t.cover ? await saveCover(t.cover) : '', file: f.name, size: f.size, added: Date.now(), n: i, plays: 0, fav: false };
       await tx(['songs', 'files'], 'readwrite', (a, b) => { b.put(copy, s.id); return a.put(s); });
       songs.set(s.id, s); added.push(s.id);
     } catch (e) { if (e?.name === 'QuotaExceededError') { fullUp = true; break; } bad++; }
@@ -342,8 +374,9 @@ async function importFiles(files, toList) {
   if (layers.includes(l)) await pop(layers.length - layers.indexOf(l));
   if (toList && added.length) await addTo(toList, added, true);
   full();
-  const n = added.length - dup;
-  toast(fullUp ? `Phone storage is full. ${count(n)} added.` : [n ? count(n) + ' added' : '', dup ? dup + ' already here' : '', bad ? bad + ' could not be read' : ''].filter(Boolean).join(', '));
+  const n = added.length - reps.length;
+  if (reps.length) repeatedSheet(reps, toList);
+  toast(fullUp ? `Phone storage is full. ${count(n)} added.` : [n ? count(n) + ' added' : '', reps.length ? reps.length + ' repeated' : '', bad ? bad + ' could not be read' : ''].filter(Boolean).join(', '));
 }
 async function fromLink(url) {
   let u; try { u = new URL(url); } catch { return toast('That is not a valid link'); }
@@ -356,11 +389,15 @@ async function fromLink(url) {
   } catch { toast('This site blocks direct import. Download the file, then use Choose songs.'); }
 }
 async function fromShare() {
-  if (!new URLSearchParams(location.search).has('shared') || !('caches' in window)) return;
-  history.replaceState({ d: 0 }, '', './');
-  const c = await caches.open('melofile-share'), fs = [];
-  for (const k of await c.keys()) { const r = await c.match(k); fs.push(new File([await r.blob()], decodeURIComponent(r.headers.get('x-name')), { type: r.headers.get('content-type') })); await c.delete(k); }
-  if (fs.length) importFiles(fs);
+  const q = new URLSearchParams(location.search), asked = q.has('shared');
+  if (asked) history.replaceState({ d: 0 }, '', './');
+  if (!('caches' in window)) return;
+  const c = await caches.open('melofile-share'), keys = await c.keys(), fs = [];
+  if (!keys.length) { if (asked) toast('No songs arrived. Share them again, or use Choose songs.'); return; }
+  for (const k of keys) { const r = await c.match(k); fs.push(new File([await r.blob()], decodeURIComponent(r.headers.get('x-name')), { type: r.headers.get('content-type') })); }
+  await importFiles(fs);              // removed only after import, so closing the app midway loses nothing
+  for (const k of keys) await c.delete(k);
+  if (+q.get('lost')) toast(count(+q.get('lost')) + ' could not be received. Phone storage may be full.');
 }
 
 /* ---------- Editing ---------- */
@@ -492,7 +529,7 @@ const pageIds = b => { const l = b.closest('.page'); return l ? ctx[layers.find(
 const A = {
   tab(b) { S.tab = b.dataset.tab; S.q = ''; const go = () => { header(); tabs(); body(true); $('#main').scrollTop = 0; }; layers.length ? pop(layers.length).then(go) : go(); },
   back: () => pop(), pick: async () => pickFiles(),
-  add() { sheet(() => '<h2>Add songs</h2>' + item('pick', 'note', 'Choose songs<br><span class="mute">Phone, Google Drive or any file app</span>') + item('pickdir', 'folder', 'Add a whole folder') + item('link', 'link', 'From a direct audio link') + `<p class="mute" style="padding-top:12px">Once Melofile is on your Home screen, you can also share a song to it from WhatsApp or Files.</p>`); },
+  add() { sheet(() => '<h2>Add songs</h2>' + item('pick', 'note', 'Choose songs<br><span class="mute">Phone, Google Drive or any file app</span>') + item('pickdir', 'folder', 'Add a whole folder') + item('link', 'link', 'From a direct audio link') + `<p class="mute" style="padding-top:12px">Once Melofile is on your Home screen, you can select many songs in your file app, tap Share and choose Melofile.</p>`); },
   pickdir: () => { intoList = null; $('#pickdir').click(); },
   link: () => nameForm('Add from link', 'Link that ends in .mp3 or another audio file', '', 'Add', async u => { await pop(); fromLink(u); }),
   more() {

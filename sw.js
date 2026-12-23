@@ -1,5 +1,5 @@
 // Works offline: the app shell is served from cache and refreshed in the background.
-const SHELL = 'melofile-shell-v2', FONTS = 'melofile-fonts', SHARE = 'melofile-share';
+const SHELL = 'melofile-shell-v3', FONTS = 'melofile-fonts', SHARE = 'melofile-share';
 const FILES = ['./', 'style.css', 'tags.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(
@@ -11,17 +11,21 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
   await self.clients.claim();
 })()));
 
-// Songs shared from other apps arrive here as a POST. Keep them until the page imports them.
+// Songs shared from other apps arrive here as a POST, one or many. Keep them until the page imports them.
 async function receive(req) {
+  let n = 0, lost = 0;
   try {
     const files = (await req.formData()).getAll('songs').filter(f => f && f.size);
-    const c = await caches.open(SHARE);
-    let n = 0;
-    for (const f of files)
-      await c.put('shared-' + Date.now() + '-' + n++, new Response(f, {
-        headers: { 'content-type': f.type || 'audio/mpeg', 'x-name': encodeURIComponent(f.name || 'Song') } }));
-  } catch (err) { /* the page opens anyway */ }
-  return Response.redirect('./?shared=1', 303);
+    const c = await caches.open(SHARE), t = Date.now();
+    for (const f of files) {
+      try {
+        await c.put('shared-' + t + '-' + String(n + lost).padStart(5, '0'), new Response(f, {
+          headers: { 'content-type': f.type || 'audio/mpeg', 'x-name': encodeURIComponent(f.name || 'Song') } }));
+        n++;
+      } catch (err) { lost++; }
+    }
+  } catch (err) { /* the page says that nothing arrived */ }
+  return Response.redirect('./?shared=' + n + '&lost=' + lost, 303);
 }
 
 async function cached(req, name, key) {
