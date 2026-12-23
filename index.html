@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Melofile</title>
+<meta name="description" content="A simple offline music player for your own songs.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111111" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top"></header>
+<main id="main"></main>
+<div id="layers"></div>
+<div id="bar">
+  <div id="mini" hidden></div>
+  <nav id="tabs" aria-label="Library"></nav>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="pick" accept="audio/*,.mp3,.m4a,.aac,.flac,.ogg,.opus,.wav" multiple hidden>
+<input type="file" id="pickdir" webkitdirectory multiple hidden>
+<input type="file" id="pickimg" accept="image/*" hidden>
+<input type="file" id="pickjson" accept=".json,application/json" hidden>
+<audio id="audio" preload="auto"></audio>
+<script src="tags.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
