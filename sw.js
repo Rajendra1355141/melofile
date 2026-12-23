@@ -1,9 +1,9 @@
 // Works offline: the app shell is served from cache and refreshed in the background.
-const SHELL = 'melofile-shell-v1', FONTS = 'melofile-fonts', SHARE = 'melofile-share';
+const SHELL = 'melofile-shell-v2', FONTS = 'melofile-fonts', SHARE = 'melofile-share';
 const FILES = ['./', 'style.css', 'tags.js', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(
-  caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
+  caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 
 self.addEventListener('activate', e => e.waitUntil((async () => {
   for (const k of await caches.keys())
@@ -37,5 +37,11 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   if (/fonts\.(googleapis|gstatic)\.com$/.test(u.hostname)) return e.respondWith(cached(e.request, FONTS));
   if (u.origin !== location.origin || !u.href.startsWith(self.registration.scope)) return;
-  e.respondWith(cached(e.request, SHELL, e.request.mode === 'navigate' ? './' : undefined));
+  if (e.request.mode === 'navigate') {
+    // Only the app itself opens from cache. Any other address opened directly goes to the network.
+    if (u.pathname === new URL(self.registration.scope).pathname || u.pathname.endsWith('/index.html'))
+      e.respondWith(cached(new Request('./'), SHELL));
+    return;
+  }
+  e.respondWith(cached(e.request, SHELL));
 });

@@ -7,6 +7,17 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#111111" media="(prefers-color-scheme: dark)">
+<script>
+// Chrome's "Desktop site" mode lays a phone page out about 980px wide. Scale it back to phone size.
+(() => {
+  const fit = () => {
+    const w = Math.min(screen.width, screen.height), touch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+    const portrait = innerHeight > innerWidth;
+    document.documentElement.style.zoom = touch && portrait && w < 600 && innerWidth > w * 1.25 ? innerWidth / w : '';
+  };
+  fit(); addEventListener('orientationchange', () => setTimeout(fit, 300));
+})();
+</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
