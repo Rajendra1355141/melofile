@@ -129,7 +129,7 @@ const installed = () => matchMedia('(display-mode: standalone)').matches;
 
 const views = {
   songs() {
-    if (!songs.size) return `<div class="empty">${LOGO}<h2>Add your first songs</h2><p>Pick audio files from your phone. They stay on this phone and play without internet.</p><button class="btn p" data-act="pick">${ic('plus')}Choose songs</button><button class="btn" data-act="add">Other ways to add</button>${installEvt && !installed() ? `<button class="btn" data-act="install">${ic('phone')}Add to Home screen</button>` : ''}</div>`;
+    if (!songs.size) return `<div class="empty">${LOGO}<h2>Add your first songs</h2><p>Pick audio files from your phone. They stay on this phone and play without internet.</p><button class="btn p" data-act="pick">${ic('plus')}Choose songs</button><button class="btn" data-act="add">Other ways to add</button></div>`;
     const a = songList().filter(s => hit(s, query())).sort(sorters[S.sort]);
     return `<div class="tools">${a.length ? playBtns : ''}<button class="sort" data-act="sort">${ic('sort')}${SORTS[S.sort]}</button></div>` + (a.length ? rows('songs', a) : none());
   },
@@ -181,7 +181,10 @@ function tabs() {
     : TABS.map(([k, t, i]) => `<button data-act="tab" data-tab="${k}"${k === S.tab ? ' aria-current="page"' : ''}>${ic(i)}${t}</button>`).join('');
   if (S.sel) $('#seln').textContent = n + ' selected';
 }
-function body() { const m = $('#main'); m.innerHTML = '<div>' + views[S.tab]() + '</div>'; hydrate(m); }
+// Shown only in a browser tab: once installed, Melofile opens full screen without the address bar.
+let hideInstall = false;
+const installCard = () => installed() || hideInstall || S.sel ? '' : `<div class="inst"><img src="icon-192.png" alt=""><div><b>Install Melofile</b>Opens full screen, like a normal app</div><button class="btn" data-act="install">Install</button>${ib('noinst', 'x', 'Hide')}</div>`;
+function body(anim) { const m = $('#main'); m.innerHTML = `<div${anim ? ' class="in"' : ''}>` + installCard() + views[S.tab]() + '</div>'; hydrate(m); }
 function refresh() { const y = $('#main').scrollTop; body(); $('#main').scrollTop = y; layers.forEach(l => l.kind !== 'sheet' && draw(l)); mini(); }
 function full() { header(); tabs(); refresh(); }
 const markNow = () => document.querySelectorAll('.row[data-id]').forEach(r => r.classList.toggle('now', r.dataset.id === cur()?.id));
@@ -447,14 +450,15 @@ function orderSheet(pid) {
     after(el) { sortable(el.querySelector('#ol'), el.firstElementChild, async ids => { p.songs = ids; await put('playlists', p); refresh(); }); }
   });
 }
+const mid = p => { const r = p.getBoundingClientRect(); return r.top + r.height / 2; };
 function sortable(ul, box, done) {
   ul.addEventListener('pointerdown', e => {
     const g = e.target.closest('.grip'); if (!g) return; e.preventDefault();
     const li = g.closest('li'); li.classList.add('drag'); let y = e.clientY, raf;
     const place = () => {
       const r = box.getBoundingClientRect(); if (y < r.top + 70) box.scrollTop -= 8; else if (y > r.bottom - 90) box.scrollTop += 8;
-      let p; while ((p = li.previousElementSibling) && y < p.getBoundingClientRect().top + p.offsetHeight / 2) ul.insertBefore(li, p);
-      while ((p = li.nextElementSibling) && y > p.getBoundingClientRect().top + p.offsetHeight / 2) ul.insertBefore(p, li);
+      let p; while ((p = li.previousElementSibling) && y < mid(p)) ul.insertBefore(li, p);
+      while ((p = li.nextElementSibling) && y > mid(p)) ul.insertBefore(p, li);
       raf = requestAnimationFrame(place);
     };
     const mv = ev => { y = ev.clientY; }, up = () => { cancelAnimationFrame(raf); ['pointermove', 'pointerup', 'pointercancel'].forEach((n, i) => document.removeEventListener(n, i ? up : mv)); li.classList.remove('drag'); done([...ul.children].map(x => x.dataset.id)); };
@@ -486,16 +490,20 @@ const listOf = el => ctx[el.closest('[data-list]')?.dataset.list];
 const topPage = () => layers.findLast(l => l.kind === 'page')?.page;
 const pageIds = b => { const l = b.closest('.page'); return l ? ctx[layers.find(x => x.el === l).page.name] || [] : ctx.songs || []; };
 const A = {
-  tab(b) { S.tab = b.dataset.tab; S.q = ''; const go = () => { header(); tabs(); body(); $('#main').scrollTop = 0; }; layers.length ? pop(layers.length).then(go) : go(); },
+  tab(b) { S.tab = b.dataset.tab; S.q = ''; const go = () => { header(); tabs(); body(true); $('#main').scrollTop = 0; }; layers.length ? pop(layers.length).then(go) : go(); },
   back: () => pop(), pick: async () => pickFiles(),
   add() { sheet(() => '<h2>Add songs</h2>' + item('pick', 'note', 'Choose songs<br><span class="mute">Phone, Google Drive or any file app</span>') + item('pickdir', 'folder', 'Add a whole folder') + item('link', 'link', 'From a direct audio link') + `<p class="mute" style="padding-top:12px">Once Melofile is on your Home screen, you can also share a song to it from WhatsApp or Files.</p>`); },
   pickdir: () => { intoList = null; $('#pickdir').click(); },
   link: () => nameForm('Add from link', 'Link that ends in .mp3 or another audio file', '', 'Add', async u => { await pop(); fromLink(u); }),
   more() {
-    sheet(() => '<h2>Melofile</h2>' + (installEvt && !installed() ? item('install', 'phone', 'Add to Home screen') : '') + (songs.size ? item('select', 'check', 'Select songs') : '') + item('backup', 'save', 'Back up playlists and details') + item('restore', 'up', 'Restore a backup') + '<p class="mute" id="st" style="padding-top:12px"></p>',
+    sheet(() => '<h2>Melofile</h2>' + (installed() ? '' : item('install', 'phone', 'Install app')) + (songs.size ? item('select', 'check', 'Select songs') : '') + item('backup', 'save', 'Back up playlists and details') + item('restore', 'up', 'Restore a backup') + '<p class="mute" id="st" style="padding-top:12px"></p>',
       { after: async el => { const e = await navigator.storage?.estimate?.().catch(() => null); const p = el.querySelector('#st'); if (p) p.textContent = `${count(songs.size)}${e ? ' · ' + Math.round(e.usage / 1048576) + ' MB used' : ''}. Clearing this browser's site data deletes the library.`; } });
   },
-  install: async () => { if (layers.length) await pop(); installEvt?.prompt(); installEvt = null; },
+  async install() {
+    if (installEvt) { if (layers.length) await pop(); const e = installEvt; installEvt = null; return e.prompt(); }
+    sheet(() => `<h2>Install Melofile</h2><ol><li>Open this page in Chrome.</li><li>Tap the three dots at the top right.</li><li>Tap Add to Home screen, then Install.</li><li>Open Melofile from its icon on your Home screen.</li></ol><p class="mute" style="padding-top:8px">If the page looks small or wide, turn off Desktop site in the same menu.</p><div class="acts" style="padding:0 20px"><button class="btn p" data-act="back">OK</button></div>`);
+  },
+  noinst() { hideInstall = true; refresh(); },
   async backup() { download(new Blob([JSON.stringify({ app: 'melofile', v: 1, songs: songList().map(({ cover, ...s }) => s), playlists: lists })], { type: 'application/json' }), 'melofile-backup.json'); await pop(); toast('Backup saved. It does not include the audio files.'); },
   restore: () => $('#pickjson').click(),
   sort: () => choose('Sort songs', Object.entries(SORTS), S.sort, v => { S.sort = v; savePrefs(); body(); }),
@@ -546,12 +554,44 @@ $('#pickimg').onchange = e => { const f = e.target.files[0]; e.target.value = ''
 $('#pickjson').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) { if (layers.length) await pop(); restore(f); } };
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) importFiles(e.dataTransfer.files); });
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (!songs.size && db) body(); });
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+addEventListener('appinstalled', () => { hideInstall = true; if (db) refresh(); toast('Installed. Open Melofile from your Home screen.'); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && db) savePrefs(); });
+
+/* ---------- Swipes: down closes the player or a sheet, sideways changes tab or song ---------- */
+let sw = null;
+addEventListener('touchstart', e => {
+  sw = null; const t = e.target; if (e.touches.length > 1 || t.closest('input,.grip')) return;
+  const l = layers.at(-1), p = e.touches[0], box = l?.kind === 'sheet' ? l.el.firstElementChild : l?.el;
+  sw = { x: p.clientX, y: p.clientY, l, box, at: Date.now(), top: !box || box.scrollTop <= 0, mini: !!t.closest('#mini'), art: !!t.closest('.art'), main: !!t.closest('#main') };
+}, { passive: true });
+addEventListener('touchmove', e => {
+  if (!sw?.l || sw.l.kind === 'page' || sw.l.lock || !sw.top || sw.mini) return;
+  const p = e.touches[0], dy = p.clientY - sw.y;
+  if (dy > 0 && dy > Math.abs(p.clientX - sw.x)) { sw.drag = true; sw.box.style.transform = `translateY(${dy / (+document.documentElement.style.zoom || 1)}px)`; }
+  else if (!sw.drag && dy < 0) sw.top = false;
+}, { passive: true });
+const swipeEnd = e => {
+  const s = sw; sw = null; if (!s) return;
+  const p = e.changedTouches[0], z = +document.documentElement.style.zoom || 1, dx = (p.clientX - s.x) / z, dy = (p.clientY - s.y) / z, quick = Date.now() - s.at < 600;
+  if (s.drag) { if (dy > 110 || (quick && dy > 50)) return void pop(); s.box.style.transition = 'transform .2s'; s.box.style.transform = ''; setTimeout(() => { s.box.style.transition = ''; }, 220); return; }
+  if (!quick) return;
+  if (s.mini && dy < -40) return openPlayer();
+  if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.8) return;
+  if (s.mini || s.art) return dx < 0 ? next(true) : prev();
+  if (s.main && !s.l && !S.sel) { const i = TABS.findIndex(t => t[0] === S.tab) + (dx < 0 ? 1 : -1); if (TABS[i]) A.tab({ dataset: { tab: TABS[i][0] } }); }
+};
+addEventListener('touchend', swipeEnd, { passive: true });
+addEventListener('touchcancel', () => { if (sw?.drag) sw.box.style.transform = ''; sw = null; }, { passive: true });
 
 /* ---------- Start ---------- */
 (async () => {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // A new version is ready: show it at once unless something is in progress.
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && audio.paused && !layers.length && !importing) location.reload(); });
+  }
   try {
     db = await openDB();
     songs = new Map((await all('songs')).map(s => [s.id, s])); lists = (await all('playlists')).sort((a, b) => a.made - b.made);
